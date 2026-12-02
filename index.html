@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>מערכת מילוי מקום - ת"ת (v3.1)</title>
     <!-- נחתם אוטומטית ע"י tools/stamp_build.py — אל תערכו ידנית -->
-    <meta name="app-build" content="082ea11d0a3b">
+    <meta name="app-build" content="135ad6e859b5">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ctext y='14' font-size='14'%3E🔄%3C/text%3E%3C/svg%3E">
@@ -3419,7 +3419,7 @@
                             <div class="merge-what">${description}</div>
                             <div class="merge-sends">${contactRow}</div>
                         </div>
-                        <button class="btn-merge" onclick="approveMerge('${m.id}', '${m.parallelClass}', '${escapedTeacher}', ${m.isHakbatza ? 'true' : 'false'}, ${m.isHakFree ? `'${escapedHost}'` : 'null'})">🔗 אחד</button>
+                        <button class="btn-merge" onclick="approveMerge('${m.id}', '${m.parallelClass}', '${escapedTeacher}', ${m.isHakbatza ? 'true' : 'false'}, ${m.isHakFree ? `'${escapedHost}'` : 'null'}, ${(m.isAdjacent && !m.joinInto && m.stayingTeacher) ? `'${escapedHost}'` : 'null'})">🔗 אחד</button>
                     </div>`;
                 }).join('');
             }
@@ -3502,7 +3502,7 @@
         }
 
         // Approve a merge
-        function approveMerge(id, parallelClass, coveringTeacher, isHakbatza, hakFreeHost) {
+        function approveMerge(id, parallelClass, coveringTeacher, isHakbatza, hakFreeHost, shownHost) {
             const absence = absencesData[id];
             if (!absence) return;
 
@@ -3545,8 +3545,9 @@
             // and their freed teacher moves to the absent class → two roles.
             const isDirectMerge = subClasses.includes(absentClass);
 
-            let stayingTeacher = '';
-            if (!isDirectMerge && coveringTeacher) {
+            // מה שהוצג בהצעה הוא מה שנשמר — בלי חישוב מחדש שעלול להחזיר ריק
+            let stayingTeacher = (!isDirectMerge && shownHost) ? shownHost : '';
+            if (!stayingTeacher && !isDirectMerge && coveringTeacher) {
                 stayingTeacher = subClasses.map(sc => getTeacherOfClassAtHour(sc, currentDay, absenceHour))
                     .find(t => t && t !== coveringTeacher && t !== absence.teacher && !isTeacherUnavailable(t, absenceHour)) || '';
             }
@@ -3599,12 +3600,25 @@
             }
         }
 
+        /* המלמד שמאחד באיחוד עם כיתה סמוכה. אם לא נשמר (איחודים ישנים),
+           משחזרים אותו מהמערכת: מי שמלמד את המקבילה באותה שעה. */
+        function mergeStayTeacher(a, isDirect) {
+            if (!a || !a.merged) return '';
+            if (a.stayingTeacher) return a.stayingTeacher;
+            if (isDirect || a.hakbatza) return '';
+            const h = String(a.hour || (a.hours ? a.hours[0] : ''));
+            return (parallelClasses[a.mergedClass] || [])
+                .map(sc => getTeacherOfClassAtHour(sc, Number(a.day), h))
+                .find(t => t && t !== a.substitute && t !== a.teacher) || '';
+        }
+
         // Swap roles: covering teacher ↔ staying teacher
         function swapMergeRoles(id) {
             const a = absencesData[id];
-            if (!a || !a.substitute || !a.stayingTeacher) return;
+            const curStay = mergeStayTeacher(a, a && a.directMerge);
+            if (!a || !a.substitute || !curStay) return;
 
-            const newSubstitute = a.stayingTeacher;
+            const newSubstitute = curStay;
             const newStaying = a.substitute;
 
             const updateData = {
@@ -4221,15 +4235,16 @@
                     : '';
                 // Contact buttons for merged teachers (both covering and staying)
                 let homeContactBtns = '';
+                const stayT = mergeStayTeacher(a, isDirect);
                 if (a.merged && a.substitute) {
                     const absentCls = classAtHour || '';
                     const coverMsg = isDirect
                         ? `${a.substitute}, שלום. היום (יום ${dayNames[currentDay]}) בשעה ${hourDisplay} כיתות ${subsLabel} יושבות יחד אצלך (${a.teacher} נעדר). תודה.`
-                        : `${a.substitute}, שלום. היום (יום ${dayNames[currentDay]}) בשעה ${hourDisplay} כיתות ${subsLabel} יושבות יחד${a.stayingTeacher ? ' אצל ' + a.stayingTeacher : ''}, ואתה עובר לכיתה ${absentCls} (במקום ${a.teacher}). תודה.`;
+                        : `${a.substitute}, שלום. היום (יום ${dayNames[currentDay]}) בשעה ${hourDisplay} כיתות ${subsLabel} יושבות יחד${stayT ? ' אצל ' + stayT : ''}, ואתה עובר לכיתה ${absentCls} (במקום ${a.teacher}). תודה.`;
                     homeContactBtns = `<div style="font-size:0.85rem;">${isDirect ? '🔗' : '➡️'} <strong>${a.substitute}</strong> → ${isDirect ? 'מלמד את הכיתה המאוחדת ' + subsLabel : 'כיתה ' + absentCls} ${getContactButtonsHTML(a.substitute, coverMsg)}</div>`;
-                    if (a.stayingTeacher) {
-                        const stayMsg = `${a.stayingTeacher}, שלום. היום (יום ${dayNames[currentDay]}) בשעה ${hourDisplay} כיתות ${subsLabel} יושבות יחד אצלך. תודה.`;
-                        homeContactBtns += `<div style="font-size:0.85rem; margin-top:4px;">🔗 <strong>${a.stayingTeacher}</strong> → מלמד את הכיתה המאוחדת ${subsLabel} ${getContactButtonsHTML(a.stayingTeacher, stayMsg)}</div>`;
+                    if (stayT) {
+                        const stayMsg = `${stayT}, שלום. היום (יום ${dayNames[currentDay]}) בשעה ${hourDisplay} כיתות ${subsLabel} יושבות יחד אצלך. תודה.`;
+                        homeContactBtns += `<div style="font-size:0.85rem; margin-top:4px;">🔗 <strong>${stayT}</strong> → מלמד את הכיתה המאוחדת ${subsLabel} ${getContactButtonsHTML(stayT, stayMsg)}</div>`;
                     }
                 }
                 return `
@@ -4663,7 +4678,6 @@
                 // Merged absence - show as assigned with blue indicator + contact buttons
                 if (a.merged) {
                     const coverTeacher = a.substitute || 'איחוד כיתות';
-                    const stayTeacher = a.stayingTeacher || '';
                     const absentClass = classAtHour || '';
                     const mergedClass = a.mergedClass || '';
                     const mergedSubs = parallelClasses[mergedClass];
@@ -4672,6 +4686,7 @@
                     const isDirect = a.directMerge !== undefined
                         ? a.directMerge
                         : (mergedSubs ? mergedSubs.includes(absentClass) : false);
+                    const stayTeacher = mergeStayTeacher(a, isDirect);
 
                     let coverMsg, coverRole;
                     if (isDirect) {
@@ -4767,7 +4782,7 @@
                         : (mergedSubs ? mergedSubs.includes(classAtHour || '') : false);
                     status = isDirect
                         ? `איחוד כיתות ${subsLabel} — ${a.substitute || ''}`
-                        : `${a.substitute || ''} (איחוד ${subsLabel}${a.stayingTeacher ? ' אצל ' + a.stayingTeacher : ''})`;
+                        : `${a.substitute || ''} (איחוד ${subsLabel}${mergeStayTeacher(a, isDirect) ? ' אצל ' + mergeStayTeacher(a, isDirect) : ''})`;
                     statusType = 'merged';
                 } else if (a.substitute && a.substitute !== '') {
                     status = a.substitute;
